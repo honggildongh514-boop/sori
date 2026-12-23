@@ -72,7 +72,8 @@ function mount(item){
       events:{
         onReady(){v.ready=true;v.player.setVolume(item.vol);if(v.want)v.player.playVideo();
           const t=v.player.getVideoData?.().title;if(t){item.title=t;save()}name.textContent=t||item.title||'유튜브 영상'},
-        onStateChange(e){v.playing=e.data===1||e.data===3;play.textContent=v.playing?'멈춤':'재생';
+        onStateChange(e){if(e.data===0){v.player.seekTo(0);v.player.playVideo();return} // 끝나면 처음부터 반복
+          v.playing=e.data===1||e.data===3;play.textContent=v.playing?'멈춤':'재생';
           if(e.data===1){v.player.setVolume(item.vol);keepAwake()}
           if(!anyPlaying()&&lock){lock.release().catch(()=>{});lock=null}},
         onError(e){name.textContent=e.data===101||e.data===150?'이 영상은 유튜브 밖에서 못 틀게 막혀 있어':'이 영상은 못 틀겠어 (오류 '+e.data+')'}
