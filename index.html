@@ -1,0 +1,100 @@
+<!DOCTYPE html>
+<html lang="ko"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="referrer" content="strict-origin-when-cross-origin">
+<meta name="robots" content="noindex">
+<title>유튜브 같이 듣기</title>
+<style>
+:root{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:#15181d;color:#eceff3;font:16px/1.5 system-ui,sans-serif;padding:16px 12px 100px}
+main{max-width:560px;margin:auto}
+h1{font-size:22px;margin:0 0 12px}
+textarea{width:100%;height:76px;padding:12px;border:1px solid #3c444f;border-radius:12px;background:#1f242b;color:inherit;font:inherit;resize:none}
+button{min-height:52px;border:0;border-radius:12px;background:#333b46;color:inherit;font:600 17px system-ui,sans-serif;padding:0 18px;cursor:pointer}
+button:focus-visible,textarea:focus-visible,input:focus-visible{outline:3px solid #ffb37a}
+.main{background:#f2914a;color:#1b1206}
+#add{width:100%;margin-top:8px}
+#msg{min-height:24px;margin:8px 0;color:#ffb37a}
+article{background:#1f242b;border-radius:14px;overflow:hidden;margin-bottom:14px}
+.video{height:210px;background:#000}
+.video iframe{display:block;width:100%;height:100%;border:0}
+.name{margin:10px 12px 0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.row{display:flex;flex-wrap:wrap;gap:10px;align-items:center;padding:8px 12px 12px}
+.row label{flex:1 0 100%;order:-1;display:flex;align-items:center;gap:8px}
+.row output{width:34px;text-align:right}
+input[type=range]{flex:1;width:100%;height:48px;accent-color:#f2914a}
+.play{flex:1}.del{width:52px;padding:0}
+footer{position:fixed;inset:auto 0 0;background:#15181d;border-top:1px solid #3c444f;padding:12px}
+footer div{max-width:560px;margin:auto;display:flex;gap:10px}
+footer button{flex:1}
+</style></head><body>
+<main>
+<h1>유튜브 같이 듣기</h1>
+<textarea id="links" aria-label="유튜브 링크" placeholder="유튜브 링크 붙여넣기 (여러 개 한 번에 돼)"></textarea>
+<button id="add" class="main">추가</button>
+<p id="msg" role="status"></p>
+<div id="list"></div>
+</main>
+<footer><div><button id="playAll" class="main">전부 재생</button><button id="pauseAll">전부 멈춤</button></div></footer>
+<script>
+{
+const KEY='yt-together', $=id=>document.getElementById(id);
+const say=t=>$('msg').textContent=t;
+let items=[], apiReady=false, lock=null;
+try{items=JSON.parse(localStorage.getItem(KEY))||[]}catch{}
+const live=new Map(); // item id -> {player, ready, setPlaying}
+const save=()=>{try{localStorage.setItem(KEY,JSON.stringify(items))}catch{}};
+
+const findIds=text=>[...text.matchAll(/(?:youtu\.be\/|youtube(?:-nocookie)?\.com\/(?:watch\?(?:[^\s#]*?&)?v=|shorts\/|live\/|embed\/))([\w-]{11})/g)].map(m=>m[1]);
+
+// 화면이 저절로 꺼지지 않게
+async function keepAwake(){
+  if(lock&&!lock.released)return;
+  try{lock=await navigator.wakeLock.request('screen')}catch{}
+}
+const anyPlaying=()=>[...live.values()].some(v=>v.playing);
+document.addEventListener('visibilitychange',()=>{if(!document.hidden&&anyPlaying())keepAwake()});
+
+function mount(item){
+  const card=document.createElement('article');
+  card.innerHTML='<div class="video"><div></div></div><p class="name"></p><div class="row"><button class="play">재생</button><label>볼륨<input type="range" min="0" max="100"><output></output></label><button class="del" aria-label="빼기">✕</button></div>';
+  const q=s=>card.querySelector(s), name=q('.name'), play=q('.play'), vol=q('input'), out=q('output');
+  name.textContent=item.title||'불러오는 중';
+  vol.value=out.value=item.vol;
+  $('list').append(card);
+  const v={playing:false,ready:false,want:false};
+  live.set(item.id,v);
+  v.toggle=on=>{v.want=on;if(v.ready)on?v.player.playVideo():v.player.pauseVideo();if(on)keepAwake()};
+  v.start=()=>{
+    v.player=new YT.Player(q('.video div'),{width:'100%',height:'100%',videoId:item.video,
+      playerVars:{playsinline:1,rel:0},
+      events:{
+        onReady(){v.ready=true;v.player.setVolume(item.vol);if(v.want)v.player.playVideo();
+          const t=v.player.getVideoData?.().title;if(t){item.title=t;save()}name.textContent=t||item.title||'유튜브 영상'},
+        onStateChange(e){v.playing=e.data===1||e.data===3;play.textContent=v.playing?'멈춤':'재생';
+          if(e.data===1){v.player.setVolume(item.vol);keepAwake()}
+          if(!anyPlaying()&&lock){lock.release().catch(()=>{});lock=null}},
+        onError(e){name.textContent=e.data===101||e.data===150?'이 영상은 유튜브 밖에서 못 틀게 막혀 있어':'이 영상은 못 틀겠어 (오류 '+e.data+')'}
+      }});
+  };
+  play.onclick=()=>v.toggle(!v.playing);
+  vol.oninput=()=>{item.vol=+vol.value;out.value=item.vol;if(v.ready)v.player.setVolume(item.vol);save()};
+  q('.del').onclick=()=>{try{v.player?.destroy()}catch{}live.delete(item.id);items=items.filter(i=>i!==item);save();card.remove()};
+  if(apiReady)v.start();
+}
+$('add').onclick=()=>{
+  const ids=findIds($('links').value);
+  if(!ids.length)return say('유튜브 링크를 못 찾았어');
+  for(const video of ids){const item={id:Date.now()+'-'+Math.random(),video,vol:50,title:''};items.push(item);mount(item)}
+  save();$('links').value='';say(ids.length+'개 추가했어');
+};
+$('playAll').onclick=()=>live.forEach(v=>v.toggle(true));
+$('pauseAll').onclick=()=>live.forEach(v=>v.toggle(false));
+items.forEach(mount);
+window.onYouTubeIframeAPIReady=()=>{apiReady=true;live.forEach(v=>v.start())};
+const s=document.createElement('script');s.src='https://www.youtube.com/iframe_api';
+s.onerror=()=>say('유튜브에 연결이 안 돼. 인터넷 확인하고 새로고침해 줘');
+document.body.append(s);
+}
+</script></body></html>
